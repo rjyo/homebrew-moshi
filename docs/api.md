@@ -1734,7 +1734,15 @@ first within each group.
 
 Each item is `{placeKey?, mux, source, sessionId?, tabId?, paneId?, title?,
 project?, status?, statusChangedAt?, turnEndedAt?, seenAt?, unseen?,
-pending?, muted?, mutedAt?}`. No transcript is read.
+pending?, approval?, muted?, mutedAt?}`. No transcript is read.
+
+`approval` is the open approval the agent waits on (`{actionId, title?,
+message?, toolName?, openedAt?, expiresAt?, options?}`, as on tree rows), so
+a client can answer it at `/v1/approvals/answer` with the item's `source` and
+`sessionId`. Its `title` and `message` are clipped to 200 runes. Like a
+snapshot's approvals, only the first 16 items carry one, within 12 KB; a later
+item still says `pending: "approval"`, and hooks before this field never send
+it.
 
 ### `POST /v1/agents/mute`
 
