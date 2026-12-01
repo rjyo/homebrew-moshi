@@ -785,7 +785,7 @@ hide their usage UI. The list replaces the previous one:
 } ] }
 ```
 
-`metrics: true` (capability `events.watch.metrics`; samples on macOS and Linux) pushes this
+`metrics: true` (capability `events.watch.metrics`; samples on macOS, Linux and Windows) pushes this
 machine's CPU, memory, load, network and disk space every 2 seconds, first about half a
 second after the ack. One sampler serves every socket. `moshi-hook serve` also
 samples unwatched (CPU, memory and network only, no process walk) and keeps
