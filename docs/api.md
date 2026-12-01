@@ -1825,6 +1825,33 @@ rewound past it), another prompt starts the same way (a cut quote can't
 tell them apart), the prompt has no code changes to restore, the screen
 didn't match, or the restore didn't finish in time (check the terminal); `404`/`422` as `/v1/keys`.
 
+### `POST /v1/shells/stop`
+
+Capability `transcripts.shells.stop` (not advertised on Windows). Stops one of
+a Claude session's background shells (a `shells` entry's `taskId`), as the x in
+Claude Code's own task list does. The task must be running in that session's
+own transcript, which names its output file (a regular file, never through a
+link). Claude runs each background command in a shell that leads its own
+process group with stdout and stderr on that file, so the daemon finds this
+user's processes writing that inode on fd 1 or 2 (`lsof`; `/proc` on Linux)
+and sends `SIGTERM` to the group of each one leading its group (a writer that
+doesn't is signalled alone; readers, the daemon and its own group never are),
+then `SIGKILL` to whatever is still alive after 2 s. Claude then reports the
+task finished, which the `shells` list picks up.
+
+```jsonc
+// request
+{ "source": "claude", "sessionId": "agent-session-id", "taskId": "b3f29ybpk" }
+
+// response
+{ "ok": true }
+```
+
+Errors: `400` invalid body or a source without background shells; `404` the
+session's transcript is not found, or `"code": "not-running"` when the task
+isn't running in it or nothing writes its output file; `501` on Windows; `500`
+when the writers couldn't be listed or signalled.
+
 ### `GET /v1/muxes`
 
 Enumerates the loopback muxes a session-less client can pin: every herdr
@@ -2077,6 +2104,16 @@ Every source may add, each omitted when unknown: `model` (the model the agent ru
 
 **Antigravity**: each `invoke_subagent` call runs as its own conversation, which the call's result names. `agentId` is that conversation id, `toolUseId` the call (an `Agent` card), `name` its role, `agentType` its type name, and `durationMs` and `result` (its last reply) once it ends. `status` is `killed` when Antigravity's own descriptor says so, `completed` when the conversation ends on a reply without tool calls, `stopped` when it has been quiet for 30 minutes without one, else `running`. `hidden` turns true 30 s after it ends. `agent=<id>` streams the child conversation, and only for one the parent's descriptors list; any other id is `404`.
 
+**Background shells** (capability `transcripts.shells`; Claude and Qoder). The same `subagents` message also carries `shells` (`subagents` is then absent when there are none), the session's background tasks: a `Bash` call run with `run_in_background` (or moved to the background while it ran) and a `Monitor`. They are read from the parent transcript alone (the call, its `tool_result`'s `backgroundTaskId`/`taskId`, the `<task-notification>` and any `TaskStop`/`KillShell`), so the list covers the whole session. A change to `shells` alone sends the message too. An absent field means none; older daemons never send it.
+
+```json
+{"source":"claude","type":"subagents","shells":[
+ {"taskId":"b00zb7xvn","toolUseId":"toolu_01…","kind":"bash","command":"go test ./...","description":"Run tests",
+  "status":"failed","startedAt":"2026-12-01T09:00:00Z","durationMs":42000,"exitCode":2,"outputTail":"FAIL …"}]}
+```
+
+`kind` is `bash` or `monitor`; `toolUseId` is the call that started it (its tool card). `status` is `running`, `completed`, `failed` or `killed` (a `TaskStop`/`KillShell` whose result succeeded, or a `stopped`/`killed` notification). `exitCode` is the code a finished bash task's notification reported. `command` and `description` are cut to 500 bytes, ellipsis included. `hidden: true` once the task finished 30 s ago, as for subagents. `outputTail` is the end of Claude's output file for the task (whole lines, at most 2000 bytes, or the end of a longer last line; the daemon only reads regular files, not symlinks, at `…/tasks/<taskId>.output` paths the transcript names, whose `tasks` directory and its parent are real directories; it clears when the file goes away), for tasks not hidden. A task Claude Code dropped without a notification (it quit) stays `running`.
+
 `agent=<agentId>` opens that subagent's own transcript instead of the parent's, with the same protocol (`limit`, `cursor`, `older`, Claude row filter). Its rows carry `isSidechain: true`; forks begin with a `fork-context-ref` row pointing at the parent context. Cursors are bound to the agent, so a parent cursor falls back to a full `backlog`. An invalid id, or `agent` on a source without subagents, is `400`; an unknown agent is `404`. `/v1/transcripts/blob` accepts the same `agent` parameter for images in subagent rows.
 
 The optional `limit` query parameter shrinks the opening `backlog` page, which matters on long-haul links where the default 200-row page costs several round trips of TCP slow start. It counts **kept source rows** — the physical rows the daemon streams — not rendered chat messages; several source rows routinely collapse into one message, so a client asking for 30 rows should expect noticeably fewer. Values that are missing, unparseable, non-positive, or above the 200-row default are ignored and produce exactly the default page, so older clients are unaffected. `startLine`, `totalLines`, and `hasMore` stay physical and correct, so paging back with `older` converges on the same history as an unlimited backlog. `limit` applies to every `backlog` message on the connection, including the one re-sent after a `reset`.
@@ -2089,7 +2126,7 @@ A `cursor` on an `append` is the **commit marker for the entire burst**, includi
 
 ### `GET /v2/transcripts?session=<id>&source=<source>[&agent=<agentId>][&limit=<n>][&resume=1][&prompts=1]`
 
-WebSocket stream of **reduced chat messages** (capability `transcripts.v2`; design in `docs/internal/transcripts-v2.md`, wire types `gatewayapi.TranscriptV2ServerMessage` / `TranscriptV2ClientMessage`). The daemon runs the transcript reducer (`transcript/`, the Go port of app-ios `lib/transcript`) and streams its output, so clients render messages instead of reducing raw rows. `session`, `source` and `agent` mean the same as for `/v1/transcripts`, and errors before the upgrade are identical (`400` bad session/source/agent, `404` not found, `429` too many streams, `500`; an OpenCode `agent` that isn't a child of the session fails after the upgrade, as on v1). `limit` is the first snapshot's size in **messages** (default 200, max 2000; reconnecting clients ask for what they had loaded). `cursor`, `subagents` and the v1 row `limit` do not apply: Claude, Qoder, OmO, OpenCode, Pi and Antigravity parent streams always carry the subagents list.
+WebSocket stream of **reduced chat messages** (capability `transcripts.v2`; design in `docs/internal/transcripts-v2.md`, wire types `gatewayapi.TranscriptV2ServerMessage` / `TranscriptV2ClientMessage`). The daemon runs the transcript reducer (`transcript/`, the Go port of app-ios `lib/transcript`) and streams its output, so clients render messages instead of reducing raw rows. `session`, `source` and `agent` mean the same as for `/v1/transcripts`, and errors before the upgrade are identical (`400` bad session/source/agent, `404` not found, `429` too many streams, `500`; an OpenCode `agent` that isn't a child of the session fails after the upgrade, as on v1). `limit` is the first snapshot's size in **messages** (default 200, max 2000; reconnecting clients ask for what they had loaded). `cursor`, `subagents` and the v1 row `limit` do not apply: Claude, Qoder, OmO, OpenCode, Pi and Antigravity parent streams always carry the subagents list. Claude and Qoder parent streams carry `shells` the same way.
 
 All viewers of one `(source, session, agent)` share one reducer, fed by a single v1 stream the daemon opens to itself in process. It starts with the first viewer and lingers 60 s after the last one leaves, so a reopen is instant. The v1 stream limit (8) counts these shared sessions, not viewers: admission reserves the new session's slot before the upgrade (evicting lingering sessions if needed, `429 too many transcript streams` otherwise), and the session keeps it, reconnects included, until it is released. v2 viewers have their own daemon-wide cap of 32 (`429 too many transcript viewers`).
 
@@ -2100,21 +2137,21 @@ Every message the daemon sends comes with an **etag**: the first 16 characters o
 ```jsonc
 // first frame, and again after any reset: the newest `limit` messages, oldest first
 {"type":"snapshot","rev":41,"status":"live","messages":[…],"etags":["…"],"hasMore":true,
- "modelName":"opus","subagents":[…],"taskCatalog":{…}}
+ "modelName":"opus","subagents":[…],"shells":[…],"taskCatalog":{…}}
 // instead of the first snapshot, when a resume=1 client's window aligns (see below)
 {"type":"resumed","rev":41,"remove":["id"],"upsert":[{"after":"id","message":{…},"etag":"…"}],
- "status":"live","hasMore":true,"modelName":"opus","subagents":[…],"taskCatalog":{…}}
+ "status":"live","hasMore":true,"modelName":"opus","subagents":[…],"shells":[…],"taskCatalog":{…}}
 // at most one per 100 ms: apply `remove`, then each `upsert` in order
 {"type":"patch","rev":42,"remove":["id"],"upsert":[{"after":"id-or-null","message":{…},"etag":"…"}],
- "modelName":"opus","subagents":[…],"taskCatalog":{…},"status":"live","error":"…"}
+ "modelName":"opus","subagents":[…],"shells":[…],"taskCatalog":{…},"status":"live","error":"…"}
 // reply to a client `older`
 {"type":"older","rev":43,"messages":[…],"etags":["…"],"hasMore":false}
 // the shared stream failed; a patch with status "error" follows
 {"type":"error","rev":44,"error":"…"}
 ```
 
-- `snapshot` always carries `status`, `hasMore` and `subagents` (`[]` for none), and `taskCatalog` for Claude-family sources; `modelName` is absent (read it as null) when there is none, `error` present while `status` is `error`. It replaces everything the client holds. The first one waits up to 1 s for the shared session's backlog, so it is normally `live` with history rather than an empty `connecting` frame.
-- `patch` covers only the client's loaded window (its oldest loaded message to the end). Upserting a message the client holds replaces it, moving it right after `after` (`null` = first in the window); a new message is inserted there. `after` is always `null` or an id in the client's window once the preceding upserts of the same patch are applied; the daemon tracks each viewer's window and never anchors outside it. A `remove` id the client no longer has (it hid a rewound message optimistically) is ignored. `modelName`, `subagents`, `taskCatalog` and `status` appear only when they changed; `modelName: ""` clears the name. A message is re-sent only when its JSON changed, so unchanged rows keep their identity.
+- `snapshot` always carries `status`, `hasMore`, `subagents` and `shells` (`[]` for none), and `taskCatalog` for Claude-family sources; `modelName` is absent (read it as null) when there is none, `error` present while `status` is `error`. It replaces everything the client holds. The first one waits up to 1 s for the shared session's backlog, so it is normally `live` with history rather than an empty `connecting` frame.
+- `patch` covers only the client's loaded window (its oldest loaded message to the end). Upserting a message the client holds replaces it, moving it right after `after` (`null` = first in the window); a new message is inserted there. `after` is always `null` or an id in the client's window once the preceding upserts of the same patch are applied; the daemon tracks each viewer's window and never anchors outside it. A `remove` id the client no longer has (it hid a rewound message optimistically) is ignored. `modelName`, `subagents`, `shells`, `taskCatalog` and `status` appear only when they changed; `modelName: ""` clears the name. A message is re-sent only when its JSON changed, so unchanged rows keep their identity.
 - If the window loses every message (a rewind or rewrite removed them) the client gets a fresh `snapshot` instead of a patch. So does every client after the source resets (a rewritten file, a client `reset`, or the daemon following a new transcript file, below), and a client told `hasMore: false` once older history appears (for example a `connecting` snapshot sent before a slow backlog arrived): patches never carry `hasMore`.
 - `older` is the page right before the client's oldest message, oldest first; prepend it. When the shared reducer holds too few messages, the daemon pages its v1 stream and answers once enough rows arrived. `hasMore` is whether anything remains before it. Send one `older` at a time: requests are answered in order as the socket drains, more than 4 pending closes the socket (policy violation), and a socket that stops reading for 15 s is closed.
 
