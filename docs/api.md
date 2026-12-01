@@ -1734,7 +1734,13 @@ first within each group.
 
 Each item is `{placeKey?, mux, source, sessionId?, tabId?, paneId?, title?,
 project?, status?, statusChangedAt?, turnEndedAt?, seenAt?, unseen?,
-pending?, approval?, muted?, mutedAt?}`. No transcript is read.
+pending?, approval?, muted?, mutedAt?, model?, contextRemaining?,
+branch?}`. No transcript is read.
+
+`model` and `contextRemaining` (percent of the context window left) are the
+agent's, as on tree rows; `branch` is its workspace's checkout, when the mux
+reports one (herdr worktree groups). Model and branch are clipped to 40 runes,
+and only the first 32 items carry these three, so a full inbox stays small.
 
 `approval` is the open approval the agent waits on (`{actionId, title?,
 message?, toolName?, openedAt?, expiresAt?, options?}`, as on tree rows), so
