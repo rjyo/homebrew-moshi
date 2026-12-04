@@ -315,7 +315,7 @@ Publish an agent event.
   "pendingActionId": "act_…",            // present when a decision is required
   "expiresAt": "2026-04-26T12:01:00Z",
   "contextPercent": 42,
-  "accountId": "claude:plan_max"         // <source>:<id>; omit if signed out or usage collection is off
+  "accountId": "claude:plan_max"         // <source>:<id>; omit if signed out or agent usage collection is off
 }
 ```
 
@@ -455,19 +455,25 @@ listen = "127.0.0.1:24543"
 # default; set false to opt out. Prefer the CLI over hand-editing:
 #   moshi-hook set always-on-discovery off
 always_on_discovery = true
-# Background usage collection calls the Claude/Codex/Kimi/Grok/Antigravity
+# Background agent usage collection calls the Claude/Codex/Kimi/Grok/Antigravity
 # account APIs about once a minute (default 1m) with the user's signed-in
 # credentials to show rate limits in Moshi, and uploads the snapshots. On by
 # default; set false to opt out, or set a duration (minimum 1m) through the
 # same CLI setting:
-#   moshi-hook set usage-collection off
-#   moshi-hook set usage-collection 5m
+#   moshi-hook set agent-usage-collection off
+#   moshi-hook set agent-usage-collection 5m
 # Off also stops the daemon from looking up which agent account fired each
 # event (for Claude: a Keychain read plus Anthropic's /api/oauth/profile), so
 # events carry no accountId. Manual `moshi-hook usage` still works when this
-# is off.
-usage_collection = true
+# is off. Older files spell the key usage_collection; it is still read, and
+# the next `set` renames the line.
+agent_usage_collection = true
 usage_poll_interval = "5m"
+# Background agent cost collection adds up tokens and estimated cost from the
+# Claude Code and Codex transcripts on this machine (no provider calls). It
+# needs agent_usage_collection, which names the accounts. On by default:
+#   moshi-hook set agent-cost-collection off
+agent_cost_collection = true
 # Fresh installs leave the two keys above unset until `moshi-hook set
 # --first-run` (install.sh) or an interactive setup/serve/pair/install
 # command. Homebrew users keep defaults until one of those runs.
@@ -638,6 +644,7 @@ The first snapshot identifies the hook and its additive API capabilities:
       "workspaces.cycle",
       "approvals.answer",
       "events.watch.usage",
+      "usage.cost",
       "events.watch.metrics",
       "agents.mute",
       "events.doctor",
@@ -782,6 +789,29 @@ hide their usage UI. The list replaces the previous one:
     "accountId": "…", "accountLabel": "Max", "agent": "claude-code",
     "hostName": "laptop", "capturedAt": "2026-09-25T03:00:00Z",
     "windows": [ { "label": "5h", "usedPercentage": 42, "resetsAt": "2026-09-25T06:00:00Z" } ]
+} ] }
+```
+
+Each account may also carry `cost`: its tokens over the rolling 7 days on
+this host with an API-equivalent estimate (`window`, `computedAt`,
+`totalTokens`, `estimatedCostUsd` (null when nothing could be priced),
+`unpricedTokens`, `complete` (false while older transcripts are still being
+read), `historyFrom`, `pricingVersion`). It is absent until the first
+transcript scan.
+
+`GET /v1/usage/cost` (capability `usage.cost`) is the same scan broken down
+by day and model: each account's last 30 calendar days in this host's zone,
+oldest first, refreshed after every scan pass. `ready` is false until the
+first pass; while agent usage collection or agent cost collection is off it
+answers 404.
+
+```jsonc
+{ "ready": true, "accounts": [ {
+    "accountId": "…", "computedAt": "2026-12-03T06:00:00Z", "complete": true,
+    "historyFrom": "2026-11-02T01:00:00Z", "pricingVersion": "2026-12-03",
+    "days": [ { "date": "2026-12-03", "models": [
+      { "model": "claude-opus-5", "totalTokens": 120000000, "estimatedCostUsd": 81.2, "unpricedTokens": 0 }
+    ] } ]
 } ] }
 ```
 
@@ -960,8 +990,8 @@ result or bounded filesystem walk reached a limit and the client should refine
 ### `GET /v1/session/options?source=<agent>&session=<id>`
 
 Returns the model and model-dependent option catalog for one live Chat View
-session. The first catalog version follows Orca IDE's session-option structure
-and covers Claude, Codex, Gemini, Cursor, and Grok. Other recognized agents
+session. The catalog follows Orca IDE's session-option structure
+and covers Claude, Codex, Gemini, Cursor, Grok, and Antigravity. Other recognized agents
 return `supported: false` with an empty `models` array, so clients can hide the
 picker without maintaining their own support list.
 
@@ -1014,7 +1044,10 @@ the latest native transcript events so a model changed inside the TUI is not
 reported from stale hook state. Grok is refined from its session `summary.json`
 (`current_model_id`, `reasoning_effort`) instead: Grok rewrites that file the
 moment `/model` or `/effort` runs, while the transcript's `_meta.modelId` is
-stamped per user message, never revised, and carries no effort at all. A
+stamped per user message, never revised, and carries no effort at all.
+Antigravity is refined from the newest `gen_metadata` row in its conversation
+SQLite database, splitting the effort suffix (`-low`, `-medium`, `-high`,
+`-xhigh`, `-max`) into `current.model` and `current.effort`. A
 current model need not appear in `models`:
 catalogs are versioned suggestions, while account-specific and custom model IDs
 remain valid session state.
@@ -1764,6 +1797,48 @@ agent tree rows and inbox items. It lasts as long as the session id: a new
 session (and agents that change id on `/clear`) starts unmuted. Only sessions
 the hooks recorded can be muted (`404` otherwise). Relayed. To mute every
 session on the host, use the `mute-push` setting.
+
+### Chief of Staff: `/v1/chief`, `/v1/chief/tell`, `/v1/chief/shells`, `/v1/chief/run`, `/v1/panes/tag`
+
+Capability `chief`. One agent per host, appointed by the user, drives the
+others through `moshi-hook chief` (whose `manual` subcommand prints its
+brief). The appointment is held in `chief.json` in the state dir.
+
+- `GET /v1/chief` answers `{chief}`: `{source, sessionId, placeKey?,
+  appointedAt}` or null. `POST /v1/chief` takes `{source, sessionId,
+  placeKey?}` to appoint (only sessions the hooks recorded: `404`
+  otherwise), or `{clear: true}`. Appointing replaces any other chief and
+  drops its watches. Relayed, so a phone appoints from an agent's menu. Tree
+  rows and inbox items carry `chief: true` for the chief's session.
+- The daemon types `[moshi] You are the Chief of Staff …` into the chief
+  when appointed, and again whenever its place resolves to a new session
+  (`/clear`, a restart). Each sweep runs shortly after hook activity, and
+  every 20 s anyway.
+- `POST /v1/chief/tell` takes the `/v1/agents/place/prompt` body and
+  answers like it. The agent is then watched. When it starts waiting on an
+  approval, question or plan, when a turn ends after the tell, or once two
+  sweeps in a row miss it, a `[moshi] …` note is queued. Queued notes are
+  typed into the chief together once it is idle (not working, nothing
+  pending).
+- `POST /v1/chief/shells` answers `{shells: [{handle, mux, paneId,
+  project?, label?, cwd?, command?, idle, tags?}]}`. These are the panes not
+  running an agent, on every running tmux, herdr and driver mux (zellij is
+  not listed). `idle` means the foreground program is a shell. `handle` is
+  `<mux>#<pane>`.
+- `POST /v1/chief/run` takes `{mux, paneId, command, waitSeconds?}`. It
+  types the one-line command into an idle shell pane, followed by
+  `; echo __moshi_done_<nonce>_<status>` in that shell's syntax, and reads
+  the pane until the marker prints. `waitSeconds` defaults to 120, max 900.
+  It answers `{done, exitCode?, output, truncated?}`, and `409` for a pane
+  that is not at a shell prompt. `moshi-hook chief run` asks the user on
+  their phone (`moshi-hook ask --require-remote`) before calling it.
+- `POST /v1/panes/tag` takes `{kind, pane, session?, socket?, pid, tag,
+  remove?}`, sent by `moshi-hook pane tag|untag <tag>` from inside the pane.
+  A tag lives while `pid` (the shell that ran the command) runs. munlock
+  tags its shell `unlocked`.
+
+All but `/v1/chief` refuse relayed calls (`403`). Otherwise the daemon never
+types an arbitrary command into a shell.
 
 ### `POST /v1/keys[?<session lookup>]`
 
