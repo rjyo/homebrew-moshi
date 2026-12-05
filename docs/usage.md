@@ -214,7 +214,10 @@ Codex, and Antigravity transcripts on this machine to add up tokens and an
 estimated cost per account (no provider calls). It names accounts through agent
 usage collection, so it does nothing while that is off. Turn it off on its own
 with `moshi-hook set agent-cost-collection off` and restart the daemon; the cost
-figures then drop out of the app.
+figures then drop out of the app. The figures stay on this machine: the Moshi
+app reads them from the daemon over the end-to-end encrypted relay or SSH and
+adds them up on the phone, and usage uploads to the Moshi server never carry
+them.
 
 Kimi Code usage reads the official CLI credential at
 `$KIMI_CODE_HOME/credentials/kimi-code.json` (default
