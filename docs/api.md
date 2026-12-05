@@ -883,7 +883,11 @@ alongside `pendingPrompt` — the richer native question/plan card wins — but 
 may coexist with `planMenu`, whose numbered-menu scraper matches permission
 dialogs too. Answer it via `POST /v1/approvals/answer`
 (capability `approvals.answer`); the frame drops the field within a tick of
-the dialog resolving, however it was answered.
+the dialog resolving, however it was answered. The appointed chief's session
+also carries the ask its `moshi-hook chief run --confirm` / `chief answer
+--confirm` has open (source `ext:chief`) when it has no approval of its own, so
+its chat can approve the ask inline (`askedBy: "chief"` marks it); answer it
+under the chief's own source and session.
 
 `promptSuggestion` (Claude only) is the agent's own guess at the next prompt:
 the dim text its TUI shows in the empty prompt box after a turn, which → or
@@ -1798,7 +1802,7 @@ session (and agents that change id on `/clear`) starts unmuted. Only sessions
 the hooks recorded can be muted (`404` otherwise). Relayed. To mute every
 session on the host, use the `mute-push` setting.
 
-### Chief of Staff: `/v1/chief`, `/v1/chief/tell`, `/v1/chief/shells`, `/v1/chief/run`, `/v1/panes/tag`
+### Chief of Staff: `/v1/chief`, `/v1/chief/{tell,tasks,launch,answer,shells,run,timers}`, `/v1/panes/tag`
 
 Capability `chief`. One agent per host, appointed by the user, drives the
 others through `moshi-hook chief` (whose `manual` subcommand prints its
@@ -1812,14 +1816,60 @@ brief). The appointment is held in `chief.json` in the state dir.
   rows and inbox items carry `chief: true` for the chief's session.
 - The daemon types `[moshi] You are the Chief of Staff …` into the chief
   when appointed, and again whenever its place resolves to a new session
-  (`/clear`, a restart). Each sweep runs shortly after hook activity, and
-  every 20 s anyway.
+  (`/clear`, a restart); the briefing points it at `chief tasks` and its
+  memory file (`<state dir>/chief/MEMORY.md`, read and edited by the agent
+  itself). Each sweep runs shortly after hook activity, and every 20 s
+  anyway.
+- The routes that drive others (`tell`, `launch`, `answer`, `run`, and
+  `timers` other than `list`) answer `409` without a chief and `403` unless
+  the caller's pane (headers `X-Moshi-Caller-Kind`, `-Pane`, `-Scope`, sent
+  by `moshi-hook chief`) is the one the chief's hook recorded. A guard
+  against mistakes, not against a local process.
 - `POST /v1/chief/tell` takes the `/v1/agents/place/prompt` body and
-  answers like it. The agent is then watched. When it starts waiting on an
-  approval, question or plan, when a turn ends after the tell, or once two
-  sweeps in a row miss it, a `[moshi] …` note is queued. Queued notes are
-  typed into the chief together once it is idle (not working, nothing
+  answers like it, plus `taskId`. It opens a task (replacing an open one on
+  the same agent) and the agent is watched. When it starts waiting on an
+  approval, question or plan, when a turn ends after the tell (the note
+  carries the start of its reply), when it has been working for 20 minutes
+  with no tool event, prompt, status change or transcript write, or once
+  two sweeps in a row miss it, a `[moshi] …` note is queued. Queued notes
+  are typed into the chief together once it is idle (not working, nothing
   pending).
+- `GET /v1/chief/tasks` answers `{open: [ChiefTask], ended: [ChiefTask]}`:
+  `{id, handle, source, sessionId?, brief, state, startedAt, endedAt?,
+  summary?}`, `state` one of running, waiting, stalled (open) or finished,
+  gone, replaced (ended). The last 20 ended tasks are kept.
+- `POST /v1/chief/launch` takes `{agent, dir, task, worktree?, mux?,
+  newWorkspace?}`. It starts the allowlisted agent CLI
+  (`agentLaunchCommand`) at `dir` (absolute; `~` expanded) on the mux the
+  chief runs in, else the first running herdr, else tmux, else a running
+  driver mux (`mux` pins one): in a new tab of the workspace already open
+  on `dir` (a tab or pane whose cwd is `dir`, or inside it when `dir` is a
+  repo's top level; an exact cwd wins, then a workspace labelled like
+  `dir`), else in a new workspace rooted there. `newWorkspace` always makes
+  a new one. With `worktree`, the daemon first runs `git worktree add -b
+  <worktree> <worktrees.directory>/<repo>/<slug> HEAD` in `dir` and
+  launches there, in a new workspace. It waits up to 45 s for the agent's TUI to
+  settle, types `task` as its first prompt, and opens a task watched by
+  pane until the hooks name the session. Answers `{ok, agent, mux, paneId,
+  sessionId?, taskId, cwd, branch?, workspace?, newWorkspace?}`
+  (`workspace` is the label of the workspace the tab is in). Errors: 400 bad agent, dir, task or
+  branch; 409 a trust prompt on screen, or the worktree branch or path
+  exists; 422 no running mux, or the agent's command is not installed; 502
+  a mux call failed; 504 the agent never became ready (the pane stays, the
+  task was not typed). herdr focuses the new workspace.
+- `POST /v1/chief/answer` with `{source, sessionId}` answers `{source,
+  sessionId, pending?}`: what the agent waits on now, `{kind:
+  approval|question|plan, id, approval | prompt}` (`id` is the actionId or
+  toolUseId; `prompt` is the tree row's AgentTreePrompt). Adding `kind` and
+  `id` answers it: `decision` (`approve`|`deny`) and `choice` for an
+  approval, `answers` (QuestionAnswer, one per question) for a question,
+  `optionIndex` (zero-based) for a plan. If `kind`/`id` no longer name the
+  live item: `409 {code: "pending_changed"}` and nothing is typed.
+  Otherwise the daemon echoes the questions or plan menu from live state
+  into `/v1/approvals/answer`, `/v1/questions/answer` or
+  `/v1/plans/answer`, whose errors pass through, and answers `{answered:
+  true}`. `moshi-hook chief answer --confirm` asks the user
+  (`moshi-hook ask --require-remote`) before sending the answer.
 - `POST /v1/chief/shells` answers `{shells: [{handle, mux, paneId,
   project?, label?, cwd?, command?, idle, tags?}]}`. These are the panes not
   running an agent, on every running tmux, herdr and driver mux (zellij is
@@ -1830,15 +1880,34 @@ brief). The appointment is held in `chief.json` in the state dir.
   `; echo __moshi_done_<nonce>_<status>` in that shell's syntax, and reads
   the pane until the marker prints. `waitSeconds` defaults to 120, max 900.
   It answers `{done, exitCode?, output, truncated?}`, and `409` for a pane
-  that is not at a shell prompt. `moshi-hook chief run` asks the user on
-  their phone (`moshi-hook ask --require-remote`) before calling it.
+  that is not at a shell prompt. `moshi-hook chief run --confirm` first
+  calls it with `check: true`, which only says whether the run could start
+  now and types nothing, then asks the user (`moshi-hook ask
+  --require-remote`), and runs only once they approve.
+- `POST /v1/chief/timers` (GET is `list`) takes `{op: add-reminder |
+  add-check | list | cancel, ...}`. `add-reminder` takes `when` (a duration
+  such as "30m"/"2d", or a host-local clock time such as "15:30"/"3pm",
+  tomorrow once it has passed; at most 7 days) and `text`. `add-check`
+  takes `command` (one line, ≤ 800 bytes), `cwd` (absolute),
+  `everySeconds` (30 s – 24 h), and optionally `forSeconds` (default 6 h,
+  max 24 h), `untilExit0` and `label`. `cancel` takes `id`. Every answer is
+  `{timers: [ChiefTimer], timer?}`, `timer` being the one added or
+  cancelled. At most 20 reminders and 10 checks (409 when full). The daemon
+  runs a check with `/bin/sh -c` under its own environment, 60 s per run
+  in a process group of its own. It queues a note when a reminder comes
+  due, when a check's cleaned output (last 4 KiB) or exit status differs
+  from the previous run (the first run is only the baseline), when an
+  `untilExit0` check exits 0, and when a check's lifetime ends. State is
+  `chief-timers.json` in the state dir; everything is dropped when the
+  chief changes or is cleared.
 - `POST /v1/panes/tag` takes `{kind, pane, session?, socket?, pid, tag,
   remove?}`, sent by `moshi-hook pane tag|untag <tag>` from inside the pane.
   A tag lives while `pid` (the shell that ran the command) runs. munlock
   tags its shell `unlocked`.
 
-All but `/v1/chief` refuse relayed calls (`403`). Otherwise the daemon never
-types an arbitrary command into a shell.
+All but `/v1/chief` refuse relayed calls (`403`). Besides `run` (after the
+user approves it) and the chief's own checks, the daemon never runs an
+arbitrary command.
 
 ### `POST /v1/keys[?<session lookup>]`
 
