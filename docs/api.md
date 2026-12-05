@@ -1802,7 +1802,7 @@ session (and agents that change id on `/clear`) starts unmuted. Only sessions
 the hooks recorded can be muted (`404` otherwise). Relayed. To mute every
 session on the host, use the `mute-push` setting.
 
-### Chief of Staff: `/v1/chief`, `/v1/chief/{tell,tasks,launch,answer,shells,run,timers}`, `/v1/panes/tag`
+### Chief of Staff: `/v1/chief`, `/v1/chief/{start,tell,tasks,launch,answer,shells,run,timers}`, `/v1/panes/tag`
 
 Capability `chief`. One agent per host, appointed by the user, drives the
 others through `moshi-hook chief` (whose `manual` subcommand prints its
@@ -1816,9 +1816,27 @@ brief). The appointment is held in `chief.json` in the state dir.
   rows and inbox items carry `chief: true` for the chief's session.
 - The daemon types `[moshi] You are the Chief of Staff …` into the chief
   when appointed, and again whenever its place resolves to a new session
-  (`/clear`, a restart); the briefing points it at `chief tasks` and its
-  memory file (`<state dir>/chief/MEMORY.md`, read and edited by the agent
-  itself). Each sweep runs shortly after hook activity, and every 20 s
+  (`/clear`, a restart); the briefing points it at `chief manual`, `chief
+  memory` and `chief tasks`. The user customizes the chief through two files
+  in the chief folder: `AGENTS.md`, their rules and conventions (how the
+  chief works, what is particular to the machine), and `MEMORY.md`,
+  standing instructions and facts, which the chief itself keeps up to date
+  as it learns. The chief reads both at every briefing and follows them over
+  the reference's defaults, but they can't lift its rules. The chief folder
+  (`moshi-hook chief dir`) is `~/.moshi/chief/` unless `config.toml` sets
+  `[chief] dir` (absolute, `~/` expanded), or `chief/` in `MOSHI_STATE_DIR`
+  when that is set. A folder from before, `<state dir>/chief/`, is moved
+  there in one rename the first time the folder is looked up while
+  `~/.moshi/chief` is missing; an old folder that is a link, or holds one,
+  is not moved, and if the move fails (or the new path can't be looked at)
+  the old folder stays in use. `chief manual` prints the built-in
+  reference, then the user's role from the folder's `AGENTS.md` (the
+  built-in default role when there is none; nothing when it is empty), then
+  the playbooks in
+  `.agents/skills/<name>/SKILL.md` (name, description, path). It only
+  reads; `moshi-hook chief init` creates the missing `AGENTS.md` (the
+  default role), `CLAUDE.md` (`@AGENTS.md`) and `.agents/skills/`, never
+  overwriting a file. Each sweep runs shortly after hook activity, and every 20 s
   anyway.
 - The routes that drive others (`tell`, `launch`, `answer`, `run`, and
   `timers` other than `list`) answer `409` without a chief and `403` unless
@@ -1838,6 +1856,30 @@ brief). The appointment is held in `chief.json` in the state dir.
   `{id, handle, source, sessionId?, brief, state, startedAt, endedAt?,
   summary?}`, `state` one of running, waiting, stalled (open) or finished,
   gone, replaced (ended). The last 20 ended tasks are kept.
+- `POST /v1/chief/start` (capability `chief.start`; relayed, for the
+  phone's onboarding; `moshi-hook chief start <agent> [--mux]`) takes
+  `{agent, mux?}`. It creates what is missing in the chief folder (as
+  `chief init`), starts the agent there in a multiplexer, types the briefing
+  as its first prompt, and appoints it once its hooks name the session
+  (no second briefing). It answers `{ok, chief, agent, mux, paneId,
+  workspace?, newWorkspace?, dir}`.
+  - **Multiplexer:** `mux` (a `GET /v1/muxes` id), else `[chief] mux` from
+    `config.toml` when that one is running, else the only running one.
+    When several are running it answers `409` with code `choose_mux` and
+    `muxes` (the running options) for the user to pick. When none is
+    running but tmux is installed, making the workspace starts tmux. The
+    multiplexer used is written to `[chief] mux`.
+  - **Pane:** a new tab in the workspace already open on the chief folder,
+    else a new workspace there.
+  - **Errors** are `{error, code, muxes?, mux?, paneId?}`. Codes:
+    `chief_exists`, `busy`, `unknown_agent`, `unknown_mux`, `choose_mux`,
+    `mux_not_running`, `no_mux`, `folder`, `not_installed`, `trust`,
+    `asks`, `not_ready`, `exited`, `no_session`, `failed`.
+  - **`trust`:** the agent asks whether to trust the folder. The daemon
+    never answers that; the user answers it in the pane named by
+    `mux`/`paneId`. The next start with the same agent (within 30 min)
+    goes on in that pane instead of making another. **`asks`** is the
+    same for another startup question (Claude Code's "use this API key?").
 - `POST /v1/chief/launch` takes `{agent, dir, task, worktree?, mux?,
   newWorkspace?}`. It starts the allowlisted agent CLI
   (`agentLaunchCommand`) at `dir` (absolute; `~` expanded) on the mux the
