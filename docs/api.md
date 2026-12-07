@@ -1835,8 +1835,12 @@ brief). The appointment is held in `chief.json` in the state dir.
   the playbooks in
   `.agents/skills/<name>/SKILL.md` (name, description, path). It only
   reads; `moshi-hook chief init` creates the missing `AGENTS.md` (the
-  default role), `CLAUDE.md` (`@AGENTS.md`) and `.agents/skills/`, never
-  overwriting a file. Each sweep runs shortly after hook activity, and every 20 s
+  default role), `CLAUDE.md` (`@AGENTS.md`), `.claude/settings.json`
+  (`SLASH_COMMAND_TOOL_CHAR_BUDGET` 2000 in `env`: a small skills-listing
+  budget for a Claude Code chief; optional, so it is skipped, never
+  blocking a start, when `.claude` is a file or link or is the user's
+  Claude Code config folder) and `.agents/skills/`, never overwriting a
+  file. Each sweep runs shortly after hook activity, and every 20 s
   anyway.
 - The routes that drive others (`tell`, `launch`, `answer`, `run`, and
   `timers` other than `list`) answer `409` without a chief and `403` unless
@@ -1853,9 +1857,20 @@ brief). The appointment is held in `chief.json` in the state dir.
   are typed into the chief together once it is idle (not working, nothing
   pending).
 - `GET /v1/chief/tasks` answers `{open: [ChiefTask], ended: [ChiefTask]}`:
-  `{id, handle, source, sessionId?, brief, state, startedAt, endedAt?,
-  summary?}`, `state` one of running, waiting, stalled (open) or finished,
-  gone, replaced (ended). The last 20 ended tasks are kept.
+  `{id, handle, source, sessionId?, mux?, paneId?, brief, state, startedAt,
+  endedAt?, summary?}`, `state` one of running, waiting, stalled (open) or
+  finished, gone, replaced (ended); `mux`/`paneId` name a launched agent's
+  pane until its session is known. The last 20 ended tasks are kept.
+- The pushed mux snapshot carries `chief` beside `trees` (only while a phone
+  asks for trees): `{source, sessionId, tasks: [ChiefTask], timers:
+  [ChiefTimer]}`, absent without a chief. `tasks` are the open ones (at most
+  12, those waiting on the user first) then those ended in the last 24 h (at most 5, newest first, none
+  replaced), without `summary`, briefs clipped to 100 runes (dropped past
+  4 KB). `timers` (at most 10) are reminders `{id, kind, createdAt, text,
+  dueAt}`, soonest first, then checks `{id, kind, createdAt, label,
+  everySeconds, untilExit0?, expiresAt}` (`label` falls back to the
+  command); a check's runs never change it. A snapshot whose JSON would pass
+  44 KiB with it goes without it.
 - `POST /v1/chief/start` (capability `chief.start`; relayed, for the
   phone's onboarding; `moshi-hook chief start <agent> [--mux]`) takes
   `{agent, mux?}`. It creates what is missing in the chief folder (as
