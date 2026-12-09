@@ -1859,8 +1859,16 @@ brief). The appointment is held in `chief.json` in the state dir.
 - `GET /v1/chief/tasks` answers `{open: [ChiefTask], ended: [ChiefTask]}`:
   `{id, handle, source, sessionId?, mux?, paneId?, brief, state, startedAt,
   endedAt?, summary?}`, `state` one of running, waiting, stalled (open) or
-  finished, gone, replaced (ended); `mux`/`paneId` name a launched agent's
-  pane until its session is known. The last 20 ended tasks are kept.
+  finished, gone, unstarted, replaced, closed (ended); `mux`/`paneId` name a
+  launched agent's pane until its session is known. The last 20 ended tasks
+  are kept. A task ends on its own as gone once two sweeps miss its agent
+  (it exited, its pane closed), and as unstarted when a launched agent has
+  not named a session 10 minutes after its launch; either way one note is
+  queued and the pane is left alone.
+- `POST /v1/chief/tasks/close` `{id, reason?}` (chief only) ends an open
+  task by hand as closed, `reason` kept as its summary, and drops its queued
+  notes; it never touches the pane. Answers the ended ChiefTask; 404 for no
+  such task, 409 when it already ended.
 - The pushed mux snapshot carries `chief` beside `trees` (only while a phone
   asks for trees): `{source, sessionId, tasks: [ChiefTask], timers:
   [ChiefTimer]}`, absent without a chief. `tasks` are the open ones (at most
@@ -1896,7 +1904,7 @@ brief). The appointment is held in `chief.json` in the state dir.
     goes on in that pane instead of making another. **`asks`** is the
     same for another startup question (Claude Code's "use this API key?").
 - `POST /v1/chief/launch` takes `{agent, dir, task, worktree?, mux?,
-  newWorkspace?}`. It starts the allowlisted agent CLI
+  newWorkspace?, trust?, resumePane?}`. It starts the allowlisted agent CLI
   (`agentLaunchCommand`) at `dir` (absolute; `~` expanded) on the mux the
   chief runs in, else the first running herdr, else tmux, else a running
   driver mux (`mux` pins one): in a new tab of the workspace already open
@@ -1913,7 +1921,17 @@ brief). The appointment is held in `chief.json` in the state dir.
   branch; 409 a trust prompt on screen, or the worktree branch or path
   exists; 422 no running mux, or the agent's command is not installed; 502
   a mux call failed; 504 the agent never became ready (the pane stays, the
-  task was not typed). herdr focuses the new workspace.
+  task was not typed). herdr focuses the new workspace. With `trust`, a
+  folder trust prompt is answered yes and the wait goes on: only that
+  agent's own trust prompt (Claude Code, Codex, Antigravity), the cursor
+  moved onto its yes option and read back there before Enter; any other
+  screen, an agent whose prompt is not known, or a second trust prompt is
+  the 409 with nothing typed. `resumePane` (with `mux`, without `dir`,
+  `worktree`, `newWorkspace`; `agent` optional) starts nothing: it gives
+  `task` to the agent already in that pane with no session yet (404 no
+  such pane, 409 another or no agent there, it has a session, it changed
+  during the wait, or another resume is running; 400 the chief's own pane)
+  and opens the task as a launch does; `chief tell` takes this route for a sessionless `<agent>@<pane>`.
 - `POST /v1/chief/answer` with `{source, sessionId}` answers `{source,
   sessionId, pending?}`: what the agent waits on now, `{kind:
   approval|question|plan, id, approval | prompt}` (`id` is the actionId or
