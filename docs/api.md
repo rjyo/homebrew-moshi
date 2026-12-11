@@ -1802,7 +1802,7 @@ session (and agents that change id on `/clear`) starts unmuted. Only sessions
 the hooks recorded can be muted (`404` otherwise). Relayed. To mute every
 session on the host, use the `mute-push` setting.
 
-### Chief of Staff: `/v1/chief`, `/v1/chief/{start,tell,tasks,launch,answer,shells,run,timers}`, `/v1/panes/tag`
+### Chief: `/v1/chief`, `/v1/chief/{start,tell,tasks,launch,answer,shells,run,timers}`, `/v1/panes/tag`
 
 Capability `chief`. One agent per host, appointed by the user, drives the
 others through `moshi-hook chief` (whose `manual` subcommand prints its
@@ -1814,7 +1814,7 @@ brief). The appointment is held in `chief.json` in the state dir.
   otherwise), or `{clear: true}`. Appointing replaces any other chief and
   drops its watches. Relayed, so a phone appoints from an agent's menu. Tree
   rows and inbox items carry `chief: true` for the chief's session.
-- The daemon types `[moshi] You are the Chief of Staff …` into the chief
+- The daemon types `[moshi] You are the Chief …` into the chief
   when appointed, and again whenever its place resolves to a new session
   (`/clear`, a restart); the briefing points it at `chief manual`, `chief
   memory` and `chief tasks`. The user customizes the chief through two files
