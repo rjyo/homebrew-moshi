@@ -5,12 +5,12 @@
 class MoshiHook < Formula
   desc "Portable daemon + CLI that bridges AI coding agents to the Moshi mobile app"
   homepage "https://getmoshi.app"
-  version "0.4.79"
+  version "0.4.80"
 
   on_macos do
     if Hardware::CPU.intel?
-      url "https://cdn.getmoshi.app/hook/v0.4.79/moshi-hook-app_Darwin_x86_64.tar.gz"
-      sha256 "ac6eacef83f57821a79a7de7ef1d6d49d74535bc2b6b79a5b42a04fad1e4cfd9"
+      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook-app_Darwin_x86_64.tar.gz"
+      sha256 "56c06bd386544c958f2dd05825736d913d87b1360b6443678d4f77ced4ac7123"
 
       define_method(:install) do
         prefix.install "MoshiHook.app"
@@ -21,8 +21,8 @@ class MoshiHook < Formula
       end
     end
     if Hardware::CPU.arm?
-      url "https://cdn.getmoshi.app/hook/v0.4.79/moshi-hook-app_Darwin_arm64.tar.gz"
-      sha256 "b34316eb2dcba9b4987e8f66f13b7d25c2466ddc0c8b7542fbe71ecc8c54e3d8"
+      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook-app_Darwin_arm64.tar.gz"
+      sha256 "9d9d2ff9afb0678455bda305710e2af25ae6f66b8cda7f3c306cad05fc0c9c15"
 
       define_method(:install) do
         prefix.install "MoshiHook.app"
@@ -36,16 +36,16 @@ class MoshiHook < Formula
 
   on_linux do
     if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
-      url "https://cdn.getmoshi.app/hook/v0.4.79/moshi-hook_Linux_x86_64.tar.gz"
-      sha256 "b9369b72ef6fc420bc9fc61ffe31c5f2b73f34360219d9b48c6c4b80172ee6d7"
+      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook_Linux_x86_64.tar.gz"
+      sha256 "1aa00c26528c2906a6ce47bf4fe3459e666ec1af4043b095bbd2f3da74d17e85"
       define_method(:install) do
         bin.install "moshi-hook"
         bin.install_symlink "moshi-hook" => "moshi"
       end
     end
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://cdn.getmoshi.app/hook/v0.4.79/moshi-hook_Linux_arm64.tar.gz"
-      sha256 "26b76c49677df4ddc31e0ef07c7b29a6fa8331faa1aa0553183505e5b5450285"
+      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook_Linux_arm64.tar.gz"
+      sha256 "7885aab2a6a4a4d7e9511e009138460c0ea3f88405933201102313c4e425d90a"
       define_method(:install) do
         bin.install "moshi-hook"
         bin.install_symlink "moshi-hook" => "moshi"
