@@ -5,12 +5,12 @@
 class MoshiHook < Formula
   desc "Portable daemon + CLI that bridges AI coding agents to the Moshi mobile app"
   homepage "https://getmoshi.app"
-  version "0.4.80"
+  version "0.4.81"
 
   on_macos do
     if Hardware::CPU.intel?
-      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook-app_Darwin_x86_64.tar.gz"
-      sha256 "56c06bd386544c958f2dd05825736d913d87b1360b6443678d4f77ced4ac7123"
+      url "https://cdn.getmoshi.app/hook/v0.4.81/moshi-hook-app_Darwin_x86_64.tar.gz"
+      sha256 "5420a1001147e60c7a8fd13df808518dd353205bd5959322724ea367d0357a9f"
 
       define_method(:install) do
         prefix.install "MoshiHook.app"
@@ -18,11 +18,13 @@ class MoshiHook < Formula
         bin.install_symlink "moshi-hook" => "moshi"
         # Bundled simulator host, on PATH so agents can run mata commands.
         bin.install_symlink prefix/"MoshiHook.app/Contents/MacOS/mata" if (prefix/"MoshiHook.app/Contents/MacOS/mata").exist?
+        # Bundled tailcat tunnel helper, alongside moshi-hook inside MoshiHook.app.
+        bin.install_symlink prefix/"MoshiHook.app/Contents/MacOS/moshi-tunnel" if (prefix/"MoshiHook.app/Contents/MacOS/moshi-tunnel").exist?
       end
     end
     if Hardware::CPU.arm?
-      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook-app_Darwin_arm64.tar.gz"
-      sha256 "9d9d2ff9afb0678455bda305710e2af25ae6f66b8cda7f3c306cad05fc0c9c15"
+      url "https://cdn.getmoshi.app/hook/v0.4.81/moshi-hook-app_Darwin_arm64.tar.gz"
+      sha256 "93dcfddbfff1e2940b3d7c2af2c6c8a29ef648961df1b01f750377ece1e505b3"
 
       define_method(:install) do
         prefix.install "MoshiHook.app"
@@ -30,25 +32,29 @@ class MoshiHook < Formula
         bin.install_symlink "moshi-hook" => "moshi"
         # Bundled simulator host, on PATH so agents can run mata commands.
         bin.install_symlink prefix/"MoshiHook.app/Contents/MacOS/mata" if (prefix/"MoshiHook.app/Contents/MacOS/mata").exist?
+        # Bundled tailcat tunnel helper, alongside moshi-hook inside MoshiHook.app.
+        bin.install_symlink prefix/"MoshiHook.app/Contents/MacOS/moshi-tunnel" if (prefix/"MoshiHook.app/Contents/MacOS/moshi-tunnel").exist?
       end
     end
   end
 
   on_linux do
     if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
-      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook_Linux_x86_64.tar.gz"
-      sha256 "1aa00c26528c2906a6ce47bf4fe3459e666ec1af4043b095bbd2f3da74d17e85"
+      url "https://cdn.getmoshi.app/hook/v0.4.81/moshi-hook_Linux_x86_64.tar.gz"
+      sha256 "e4f98143180ecd0a1389fda31562854bf2246a1329aacffc00dc6bfa99fb7a49"
       define_method(:install) do
         bin.install "moshi-hook"
         bin.install_symlink "moshi-hook" => "moshi"
+        bin.install "moshi-tunnel" if File.exist?("moshi-tunnel")
       end
     end
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://cdn.getmoshi.app/hook/v0.4.80/moshi-hook_Linux_arm64.tar.gz"
-      sha256 "7885aab2a6a4a4d7e9511e009138460c0ea3f88405933201102313c4e425d90a"
+      url "https://cdn.getmoshi.app/hook/v0.4.81/moshi-hook_Linux_arm64.tar.gz"
+      sha256 "abafb36328e64f5b25337d500b5f3589b0c4bc799bad1a89d8abf2c3cdb58fce"
       define_method(:install) do
         bin.install "moshi-hook"
         bin.install_symlink "moshi-hook" => "moshi"
+        bin.install "moshi-tunnel" if File.exist?("moshi-tunnel")
       end
     end
   end
