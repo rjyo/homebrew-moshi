@@ -485,6 +485,13 @@ agent_cost_collection = true
 # invisible from the phone.
 #   moshi-hook set suppress-nested-agent-push on
 suppress_nested_agent_push = false
+# While an agent has an open Chief task (`chief tell` / `chief launch`), drop
+# its routine lifecycle events (session_started, task_complete, error,
+# session_ended) so they do not duplicate the Chief's updates or overwrite the
+# Live Activity. approval_required (tool approvals, questions, plans) still
+# notifies the phone directly. On by default; applies to the next event.
+#   moshi-hook set suppress-chief-subagent-push off
+suppress_chief_subagent_push = true
 # On macOS, keep publishing events to Moshi but make them silent while the
 # local console is unlocked. "Unlocked" is only an OS lock-state signal; it
 # does not prove somebody is looking at the display. If lock state cannot be
@@ -636,6 +643,7 @@ The first snapshot identifies the hook and its additive API capabilities:
       "events.license",
       "transcripts.limit",
       "transcripts.v2",
+      "transcripts.file.video",
       "terminal.prompt",
       "terminal.keys",
       "workspaces.live-session",
@@ -2404,6 +2412,10 @@ Client frames are at most 256 KB. Frames of an unknown type, with a `messageId` 
 ### `GET /v1/transcripts/blob?session=<id>&line=<n>[&block=<i>][&source=claude|codex|cursor|grok|opencode|hermes|pi|omp|omo|kimi|antigravity|qoder|devin|copilot|amp|droid|jcode|goose][&agent=<agentId>]`
 
 Serves the raw image bytes of one content block of one transcript line, re-read from disk or re-fetched from OpenCode on demand (so redaction never loses data). `line` is the physical transcript line index reported by the stream; `block` (default 0) indexes `message.content[i]` for Claude/Pi/OMP, including a Claude `tool_result` whose content contains an image; ACP `update.content[i]` for Grok; `event.result.output[i]` for Kimi; `payload.content[i]` / `payload.output[i]` for Codex; or the flattened OpenCode image attachments. Grok's synthetic Imagine blocks map back to `rawInput.image[i]` or `rawOutput.path`; OMP `blob:sha256:` references resolve through the profile/XDG-aware `blobs/` directory beside its managed `sessions/` tree; Kimi `blobref:<mime>;<sha256>` references resolve through the `blobs/` directory beside its main-agent `wire.jsonl`. For Codex `view_image` function calls the endpoint resolves the call's absolute file `path` on the host and serves the file when it sniffs as an image (capped at 32 MB). Responds with the image `Content-Type` and cache headers; returns 404 when the addressed block is not an image.
+
+### `GET /v1/transcripts/file?path=<absolute path>`
+
+Serves a file an agent's reply refers to by absolute host path (`![shot](/tmp/shot.png)`), which the client cannot reach itself. An image is served when it sniffs as one (capped at 32 MB). With capability `transcripts.file.video`, a `.mp4`, `.m4v`, `.mov` or `.webm` path streams as `video/mp4`, `video/x-m4v`, `video/quicktime` or `video/webm` with no size cap, answering `Range` and `If-Modified-Since` (`http.ServeContent`), so a player can read the header, poster a frame and seek without fetching the whole file. Anything else, a relative path, a directory or a missing file is `404`.
 
 ### `POST /v1/servers/kill`
 
