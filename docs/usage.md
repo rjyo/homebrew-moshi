@@ -372,6 +372,7 @@ review script" is fine.
 make build && moshi-hook notify "Build passed" || moshi-hook notify --error "Build failed"
 moshi-hook notify --source backup --title "Backup done" --silent "42 GB in 3m12s"
 long-job 2>&1 | tail -1 | moshi-hook notify --title "long-job finished"   # message from stdin
+moshi-hook notify --url http://localhost:19432/inbox/t/42 "Question waiting: pick a schema"
 ```
 
 The title defaults to the message's first line. `--silent` updates the inbox
@@ -381,6 +382,22 @@ prints the reason to stderr and still exits 0, so it never breaks the script
 calling it. `--strict` waits until the Moshi server has accepted the
 notification, through the daemon's retries (up to about 40 s), and exits 1
 when it was dropped or not confirmed in time.
+
+### Card links (`--url`)
+
+`notify` and `job start` take `--url <http(s) link>`. Tapping the card in the
+Moshi app opens the link in its browser preview. A `localhost` / `127.0.0.1`
+link is forwarded over the host's connection, so a page served on the host
+opens on the phone; any other address (tailnet, LAN, public) is loaded by the
+phone directly, so the phone must be able to reach it. This needs a Moshi app
+and server with link support (tracked in rjyo/moshi#884); until then the link
+is sent but tapping opens the inbox as before. Only
+absolute `http://` and `https://` links with a host are accepted, up to 2048
+bytes, without a user name or password; anything else is a usage error
+(exit 2) and nothing is sent. A job's link rides on its `update` and `end`
+events too. The link travels like the card text: sealed with E2EE on,
+otherwise readable by the Moshi server. Moshi apps that predate links ignore
+it and open the inbox as before.
 
 ### `ask`
 
@@ -418,7 +435,7 @@ stray Enter key to pass. Approvals from `ask` still push when
 ### `job`
 
 ```sh
-id=$(moshi-hook job start --source train "Training run #12")
+id=$(moshi-hook job start --source train --url http://localhost:6006 "Training run #12")
 moshi-hook job update "$id" --progress 45 --message "epoch 9/20"
 moshi-hook job end "$id"                # or: moshi-hook job end "$id" --error --message "OOM"
 ```

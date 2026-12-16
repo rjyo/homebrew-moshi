@@ -114,6 +114,7 @@ Every frame uses the same shape. Fields are optional, interpreted per `type`. Un
   "type": "approval.request",
   "source": "opencode",                  // blocking approval adapters; "ext:<id>" for scripts
   "sourceLabel": "Release script",       // ext sources only: name shown on the card
+  "url": "http://localhost:3000/t/42",   // ext sources only: card link (notify/job start --url)
   "silent": false,                       // true: inbox update without a visible push
   "sessionId": "abc-123",
   "actionId": "act_01HXY…",              // correlates request/response
@@ -198,10 +199,10 @@ command ran inside one, is only there so tapping the push opens it.
 
 | Command | `type` | `category` | Notes |
 |---|---|---|---|
-| `notify` | `session.update` | `info` (`error` with `--error`) | `silent` with `--silent` |
+| `notify` | `session.update` | `info` (`error` with `--error`) | `silent` with `--silent`; `url` with `--url` |
 | `ask` | `approval.request` | `approval_required` | `actionId` + `expiresAt` from `--timeout`; `options` with `--options` |
-| `job start` / `update` | `session.update` | `session_started` / `tool_running` | always `silent`; updates are coalesced to one per 15 s |
-| `job end` | `session.update` | `task_complete` (`error` with `--error`) | |
+| `job start` / `update` | `session.update` | `session_started` / `tool_running` | always `silent`; updates are coalesced to one per 15 s; `url` from `start --url` |
+| `job end` | `session.update` | `task_complete` (`error` with `--error`) | `url` from `start --url` |
 
 The daemon treats ext sources differently from agents in four ways:
 
@@ -220,6 +221,9 @@ The daemon treats ext sources differently from agents in four ways:
 - Ext approvals stay audible when `suppress-push-while-unlocked` is on: the
   user ran `ask` to be asked on their phone.
 - Ext `tool_running` events (job progress) are published; agents' are not.
+- Only an ext source's `url` is published, and only when it passes the same
+  check as `--url` (see [Card links](#card-links-url)); otherwise it is
+  dropped and the event published without it.
 
 ```jsonc
 // → daemon
@@ -254,6 +258,31 @@ option. The resolution row is titled `Answered: <label>` for a choice.
 // ← daemon
 {"type":"approval.response","actionId":"7d2…","accepted":true,"decision":"approve","reason":"remote","choice":"1"}
 ```
+
+#### Card links (`url`)
+
+`notify --url` and `job start --url` add `url` to the envelope: an absolute
+`http`/`https` URL with a host, at most 2048 bytes, no `user:pass@`, no
+spaces or control characters. The scheme and host are lowercased. The daemon
+re-checks it and copies it to the published event's `url`
+([`POST /hosts/:hostId/events`](#post-hostshostidevents)). When the card is
+tapped, apps open it in the browser preview: a loopback link is forwarded
+over the host's connection, any other address is loaded by the phone
+directly. Clients must validate it again before opening (http/https only).
+
+```jsonc
+// → daemon
+{"type":"session.update","source":"ext:inbox","sourceLabel":"Inbox",
+ "sessionId":"ext-91…","eventName":"Notify","category":"info",
+ "title":"Question waiting","message":"Question waiting",
+ "url":"http://localhost:19432/inbox/t/42"}
+```
+
+Compatibility: `url` is omitted when no link was given. An older daemon drops
+it (the event is published without it); servers that predate it strip the
+unknown field (for plaintext hosts the server must forward it in the inbox
+row and push before apps see it); apps that predate it ignore it and open the inbox. With E2EE
+on it is sealed with the rest of the content.
 
 ---
 
@@ -300,6 +329,7 @@ Publish an agent event.
   "eventId": "evt_01HXY…",
   "source": "claude",                    // or "ext:<id>" for scripts
   "sourceLabel": "Release script",       // ext sources only (1–40 chars)
+  "url": "http://localhost:3000/t/42",   // ext sources only: card link, http(s); sealed under E2EE
   "silent": false,                       // true: update the inbox without a visible push
   "eventType": "pre_tool",
   "sessionId": "s1",
