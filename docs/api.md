@@ -804,6 +804,8 @@ which also wakes the agent watch:
     "pendingPrompt": { "kind": "question", "toolUseId": "…", "questions": [ /* … */ ] },
     "pendingPromptAt": 1787219608.6,
     "promptSuggestion": "run the tests you just wrote",
+    "updateInstalled": true,
+    "updateRestartable": true,
     "pendingApproval": {
       "actionId": "122fa92b…",
       "title": "Bash command",
@@ -933,6 +935,15 @@ Tab takes. It is the exact text the terminal shows, forwarded by the moshi
 Claude plugin, and present only while the agent is idle and the terminal still
 offers it: the next submitted prompt, `/clear`, or typing in the terminal's
 prompt box drops it. Sending it is an ordinary prompt submission.
+
+`updateInstalled` (Claude only) is true while the terminal's footer says
+"Update installed · /restart to apply"; omitted otherwise. It is read from the
+pane every 5 seconds while the agent is idle and with the status line while it
+works. Sending `/restart` as an ordinary prompt applies the update.
+`updateRestartable` comes with it while the agent is idle at an empty input:
+offer the restart only then. With a draft, in shell mode or with a dialog open,
+`/v1/prompt` answers a Claude `/restart` with `409` and types nothing, as it
+does for one sent with pasted text or images.
 
 `commands` is a complete replacement snapshot for the active terminal agent's
 Chat View slash-command menu. Names omit the leading `/`. The daemon owns this
@@ -1655,7 +1666,8 @@ Claude and Codex the daemon looks at the pane once after the Enter, and if the
 prompt's last line is still in the composer with no working indicator, sends
 one more Enter (never for `/` or `!` commands or very short text). Failure codes: `400` missing `source`/`sessionId`/`text` or bad
 lookup params; `404` no live terminal (with lookup) or no recorded state for
-the session (without); `409` the live terminal changed agent or session; `422`
+the session (without); `409` the live terminal changed agent or session, or a
+Claude `/restart` found its input not empty; `422`
 the terminal kind cannot take injected text; `500` the pane vanished or the
 multiplexer command failed.
 
@@ -1942,7 +1954,7 @@ brief). The appointment is held in `chief.json` in the state dir.
     goes on in that pane instead of making another. **`asks`** is the
     same for another startup question (Claude Code's "use this API key?").
 - `POST /v1/chief/launch` takes `{agent, dir, task, worktree?, mux?,
-  newWorkspace?, trust?, resumePane?}`. It starts the allowlisted agent CLI
+  newWorkspace?, trust?, focus?, resumePane?}`. It starts the allowlisted agent CLI
   (`agentLaunchCommand`) at `dir` (absolute; `~` expanded) on the mux the
   chief runs in, else the first running herdr, else tmux, else a running
   driver mux (`mux` pins one): in a new tab of the workspace already open
@@ -1959,13 +1971,14 @@ brief). The appointment is held in `chief.json` in the state dir.
   branch; 409 a trust prompt on screen, or the worktree branch or path
   exists; 422 no running mux, or the agent's command is not installed; 502
   a mux call failed; 504 the agent never became ready (the pane stays, the
-  task was not typed). herdr focuses the new workspace. With `trust`, a
+  task was not typed). The mux's focus stays where it is unless `focus` is
+  set, on every mux. With `trust`, a
   folder trust prompt is answered yes and the wait goes on: only that
   agent's own trust prompt (Claude Code, Codex, Antigravity), the cursor
   moved onto its yes option and read back there before Enter; any other
   screen, an agent whose prompt is not known, or a second trust prompt is
   the 409 with nothing typed. `resumePane` (with `mux`, without `dir`,
-  `worktree`, `newWorkspace`; `agent` optional) starts nothing: it gives
+  `worktree`, `newWorkspace`, `focus`; `agent` optional) starts nothing: it gives
   `task` to the agent already in that pane with no session yet (404 no
   such pane, 409 another or no agent there, it has a session, it changed
   during the wait, or another resume is running; 400 the chief's own pane)
@@ -2340,7 +2353,7 @@ Opens a local WebSocket stream for a live agent transcript. New clients should p
 
 Server messages are JSON objects with `type` (`backlog`, `older`, `append`, `resumed`, `reset`, `subagents`, or `error`), `source`, physical `line` numbers, and raw JSONL rows for client-side rendering. Clients can request older rows with `{"type":"older","beforeLine":123,"limit":50}`.
 
-**Subagents** (capability `transcripts.subagents`; Claude and Qoder, which share Claude's on-disk layout, and OmO, OpenCode, Pi with pi-subagents and Antigravity, below). Claude Code writes each subagent's rows to `<session>/subagents/agent-<id>.jsonl` beside the parent JSONL, never into it. A parent stream opened with `subagents=1` sends one `subagents` message right after the opening `backlog` (or `resumed` on reconnect), then another whenever the list or any status changes:
+**Subagents** (capability `transcripts.subagents`; Claude and Qoder, which share Claude's on-disk layout, and Codex, OmO, OpenCode, Pi with pi-subagents and Antigravity, below). Claude Code writes each subagent's rows to `<session>/subagents/agent-<id>.jsonl` beside the parent JSONL, never into it. A parent stream opened with `subagents=1` sends one `subagents` message right after the opening `backlog` (or `resumed` on reconnect), then another whenever the list or any status changes:
 
 ```json
 {"source":"claude","type":"subagents","subagents":[
@@ -2356,6 +2369,8 @@ Every source may add, each omitted when unknown: `model` (the model the agent ru
 **OmO** (omo-ai 5.1+) runs each `task` child as its own session and keeps one record per task in the project's task store, `<agentDir>/projects/<project>/senpi-task/tasks/<task-id>.json`, beside the agent dir holding the parent transcript (and OmO's configured dir: `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR`, else `~/.omo/agent`). The list is every task whose parent or root session is this one, so nested children are included, in spawn order. `agentId` is the task id (`st_…`); `name` is the task's name or summary, `description` its summary, `agentType` its agent or category, `model` its live effective model, and `result` its final answer (or error). `status` maps OmO's task status: `pending`/`running` → `running`, `paused` → `idle` (resumable with `task_send`), `completed`, `error`/`lost` → `failed`, `cancelled` → `killed`, `interrupted` → `stopped`. `account` is set only for a Claude-subscription child bound to a named account (`accountName` in its Claude SDK binding); OmO records no account for other providers. `hidden` turns true 30 s after a task ends. `toolUseId` is not set. `agent=st_…` opens the child's own session JSONL (Pi format, Pi row filter), and only for a task of this session's tree; any other id is `404`.
 
 **OpenCode** (1.x) runs each `task` tool call as a child session on the same server, and the parent's `task` tool part names it (`state.metadata.sessionId`) from the moment it starts. The list is read from the parent's own messages, so it needs no extra OpenCode endpoint and works through the plugin's relay: `agentId` is the child session id (`ses_…`), `toolUseId` the part's `callID` (the `task` card's id), `name` the task's description, `agentType` its `subagent_type`, `model` `providerID/modelID`, `durationMs` and `result` (the `<task_result>` text, or the error) once it ends. `status` maps the part: `pending`/`running` → `running`, `completed`, `error` → `failed`, or `stopped` when the user interrupted it (`Tool execution aborted`, `Task cancelled`). A child resumed with `task_id` keeps its latest call. `hidden` turns true 30 s after a task ends. Only direct children are listed (OpenCode's default depth). `agent=ses_…` streams the child session's messages through the same server, with the same protocol as the parent, and only for a child the parent's messages name; any other id gets an `error` message after the upgrade rather than `404`, since checking needs the live server. OpenCode 2.x is not covered yet: its relay serves only the sessions it owns, which excludes children.
+
+**Codex** uses the parent rollout's `SubAgentActivity` events. The child thread UUID is `agentId`, the spawn call ID is `toolUseId`, and the last component of the task path is `name`. The list includes the model when available. Finished agents become hidden after 30 seconds. Opening `agent=<uuid>` streams the child's own Codex rows after any inherited parent history. Child streams also list their own agents (opt in with `subagents=1` on v1, automatic on v2). To open a descendant, keep the original `session` and set `agent` to the descendant UUID. The gateway verifies the entire chain within the same Codex profile. Older review threads with a parent ID can be opened by UUID. Rollouts without activity events yield an empty list.
 
 **Pi** with `@tintinweb/pi-subagents` (0.26+): each agent is its own Pi session whose header's `parentSession` is the parent's file. The list merges what the Moshi extension last reported from the extension's `subagents:*` events (running agents, with their session file once Pi has created it) with the parent's `subagents:record` entries (finished agents; what survives a reload or restart). Only the session's own top-level agents are listed, not ones another agent or a workflow owns. `agentId` is pi-subagents' agent id, `toolUseId` the parent's `Agent` tool call (from its result's `details.agentId`), `name` the agent's description, `agentType` its type, `model` the model it runs on, and `durationMs` and `result` (its answer, or the error) once it ends. `status` maps pi-subagents' status: `queued`/`running`/`steered` → `running`, `completed`, `error` → `failed`, `aborted` → `killed`, `stopped`. `hidden` turns true 30 s after an agent ends. `agent=<id>` streams the child's session JSONL (Pi format), and only when that file's header names this parent; any other id is `404`. An agent kept in memory only (`persist_session: false`) is listed but cannot be opened.
 
@@ -2383,7 +2398,7 @@ A `cursor` on an `append` is the **commit marker for the entire burst**, includi
 
 ### `GET /v2/transcripts?session=<id>&source=<source>[&agent=<agentId>][&limit=<n>][&resume=1][&prompts=1]`
 
-WebSocket stream of **reduced chat messages** (capability `transcripts.v2`; design in `docs/internal/transcripts-v2.md`, wire types `gatewayapi.TranscriptV2ServerMessage` / `TranscriptV2ClientMessage`). The daemon runs the transcript reducer (`transcript/`, the Go port of app-ios `lib/transcript`) and streams its output, so clients render messages instead of reducing raw rows. `session`, `source` and `agent` mean the same as for `/v1/transcripts`, and errors before the upgrade are identical (`400` bad session/source/agent, `404` not found, `429` too many streams, `500`; an OpenCode `agent` that isn't a child of the session fails after the upgrade, as on v1). `limit` is the first snapshot's size in **messages** (default 200, max 2000; reconnecting clients ask for what they had loaded). `cursor`, `subagents` and the v1 row `limit` do not apply: Claude, Qoder, OmO, OpenCode, Pi and Antigravity parent streams always carry the subagents list. Claude and Qoder parent streams carry `shells` the same way.
+WebSocket stream of **reduced chat messages** (capability `transcripts.v2`; design in `docs/internal/transcripts-v2.md`, wire types `gatewayapi.TranscriptV2ServerMessage` / `TranscriptV2ClientMessage`). The daemon runs the transcript reducer (`transcript/`, the Go port of app-ios `lib/transcript`) and streams its output, so clients render messages instead of reducing raw rows. `session`, `source` and `agent` mean the same as for `/v1/transcripts`, and errors before the upgrade are identical (`400` bad session/source/agent, `404` not found, `429` too many streams, `500`; an OpenCode `agent` that isn't a child of the session fails after the upgrade, as on v1). `limit` is the first snapshot's size in **messages** (default 200, max 2000; reconnecting clients ask for what they had loaded). `cursor`, `subagents` and the v1 row `limit` do not apply: Claude, Qoder, Codex, OmO, OpenCode, Pi and Antigravity parent streams always carry the subagents list. Claude and Qoder parent streams carry `shells` the same way.
 
 All viewers of one `(source, session, agent)` share one reducer, fed by a single v1 stream the daemon opens to itself in process. It starts with the first viewer and lingers 60 s after the last one leaves, so a reopen is instant. The v1 stream limit (8) counts these shared sessions, not viewers: admission reserves the new session's slot before the upgrade (evicting lingering sessions if needed, `429 too many transcript streams` otherwise), and the session keeps it, reconnects included, until it is released. v2 viewers have their own daemon-wide cap of 32 (`429 too many transcript viewers`).
 
