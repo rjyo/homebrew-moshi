@@ -519,7 +519,8 @@ suppress_nested_agent_push = false
 # its routine lifecycle events (session_started, task_complete, error,
 # session_ended) so they do not duplicate the Chief's updates or overwrite the
 # Live Activity. approval_required (tool approvals, questions, plans) still
-# notifies the phone directly. On by default; applies to the next event.
+# notifies the phone directly, and its resolution goes silently to clear it
+# there. On by default; applies to the next event.
 #   moshi-hook set suppress-chief-subagent-push off
 suppress_chief_subagent_push = true
 # On macOS, keep publishing events to Moshi but make them silent while the
@@ -579,6 +580,12 @@ mata = true
 #   moshi-hook set scan-ports 3000,8000-8010
 #   moshi-hook set scan-ports none
 scan_ports = "all"
+# How many big transcripts (2 MB and up) stay indexed in memory, 16-512. With
+# more sessions than this open in turn, going back to one reads its whole
+# file again. A gigabyte transcript's index takes a few MB. Applies as
+# transcripts are opened.
+#   moshi-hook set transcript-cache 64
+transcript_cache = 16
 # Extra tmux servers to offer in the mux picker, as `tmux -S` socket paths.
 # Servers in tmux's own socket directory (every `tmux -L <name>`) are found
 # without this; only sockets kept elsewhere need listing.
@@ -649,7 +656,7 @@ See `docs/design/client-mode.md` for the full design. Bare `moshi` serves the em
 - `GET /v1/pty?mux=tmux:<server>[&muxSession=…][&pane=…]` attaches to a non-default tmux server — pass the `GET /v1/muxes` id as `mux`. Locally the server must be one the daemon lists (it attaches with `-S <socket>`; unknown servers are `422`); with `host=` the remote tmux resolves it (`-L <name>` or `-S <path>`).
 - `GET /v1/pty?mux=…&host=<name>` runs the multiplexer attach through `ssh -t <name>` on a locally-owned PTY; terminal bytes never transit the remote gateway.
 - `GET /v1/pty/command?mux=…[&muxSession=…][&hideSidebar=…]` answers the argv `/v1/pty` would run on this machine for the same query, `{"argv": ["/opt/homebrew/bin/tmux", "attach", "-t", "main"]}`, with the binary's absolute path, for a client that runs it in a terminal of its own here (an osewa session; capability `pty.command`). herdr's sidebar is applied as for an attach. `host=`, `pane=` and `snapshot=` have no command and are `400`; an unknown mux is `400` as for `/v1/pty`.
-- `POST /v1/hosts/forward` `{"host": "<name>", "ports": [3000, …]}` opens same-port ssh local forwards (`127.0.0.1:<p>` → remote `localhost:<p>`, so IPv4, wildcard and `[::1]`-only listeners all answer; max 16 per request) on the host's ControlMaster, so the client can load a remote dev server or simulator preview at `http://localhost:<p>` per the same-port doctrine (no path-prefix reverse proxy — see Transport under `/events`). Idempotent per live master; forwards die with it (ControlPersist reaps an idle master after 10 minutes) and the next request re-establishes them. Unsafe host names are `400`, ssh failures `502` with the last stderr line. A local port collision is detected before the mux request and surfaces as a plain-language `502` (a leftover forward held by the live master is cancelled and re-added instead); the URL is never rewritten to a different port.
+- `POST /v1/hosts/forward` `{"host": "<name>", "ports": [3000, …]}` opens same-port ssh local forwards (`127.0.0.1:<p>` → remote `localhost:<p>`, so IPv4, wildcard and `[::1]`-only listeners all answer; max 16 per request) on the host's ControlMaster, so the client can load a remote dev server or simulator preview at `http://localhost:<p>` per the same-port doctrine (no path-prefix reverse proxy — see Transport under `/events`). Idempotent per live master; forwards die with it (ControlPersist reaps an idle master after 10 minutes) and the next request re-establishes them. Unsafe host names are `400`, ssh failures `502` with the last stderr line. A local port collision is detected before the mux request and surfaces as a plain-language `502` (a leftover forward held by the live master is cancelled and re-added instead). So does a port the system won't let the user listen on, usually one below 1024 such as 80 or 443, with its own message. The URL is never rewritten to a different port.
 - `GET /v1/hosts/forwards` lists the live tunnels on this machine as `{"forwards": [{"host", "port", "pid"?}]}` — daemon bookkeeping (pruned when the local port has come free) merged with every discovered ssh-owned listener (hand-rolled `ssh -L`, or daemon forwards a restart forgot; `host` is parsed best-effort from the ssh command line, `pid` is the listener's). `POST /v1/hosts/unforward` `{"host", "port", "pid"?}` tears one down: a bridgeable host gets a mux cancel; otherwise the pid — verified to still be an ssh listener on that port — is terminated. Idempotent, judged by the local port coming free rather than ssh's unreliable `-O cancel` exit code. Both act on the LOCAL daemon only; tunnels are invisible to the remote gateway. Discovery never lists ssh-owned listeners as dev servers — a tunnel answers probes with the remote end's content and belongs in the tunnels list.
 
 ### `GET /events`
@@ -1194,17 +1201,26 @@ exclude patterns apply to every path segment. The list stops at 200,000 files
 ### `POST /v1/questions/answer`
 
 Submits a complete Chat View answer form to the live Claude Code, Codex, Cursor,
-Grok Build, Hermes, Kimi, Pi, OMP, or OpenCode terminal prompt in tmux, Zellij, or Herdr. The request
-uses the same SSH/Mosh/ET session query parameters as `/events`. The daemon
-re-resolves the multiplexer pane and checks the agent name, agent session id,
-first question, option labels, and native TUI prompt markers before injecting
-any keys. A changed/stale prompt returns `409` without sending input.
+Grok Build, Hermes, Kimi, Pi, OMP, or OpenCode terminal prompt in tmux, Herdr, or a mux driver's pane. The request
+uses the same SSH/Mosh/ET session query parameters as `/events`. The answer goes
+to the pane the hooks recorded for `source`/`sessionId`, once that pane is
+proven to run the session now; the caller's terminal, named by those
+parameters, is used only when it cannot be. The daemon checks the agent name,
+agent session id, first question, option labels, and native TUI prompt markers
+before injecting any keys, and checks the pane, session and prompt again while
+holding the pane's input lock. A changed/stale prompt returns `409` without
+sending input. `/v1/plans/answer` finds its pane the same way.
 
 The session-lookup params are optional for loopback callers (same rule as
-`/v1/prompt`): without them, the pane and the hook-captured prompt blob are
-resolved from the recorded state for the given `source`/`sessionId` (tmux and
-herdr; `404` when no state exists), and the on-screen verification still runs
-before any key is sent.
+`/v1/prompt`): without them there is no terminal to fall back to (`404` when no
+state exists).
+
+Either way the pane must name this very session; one whose session is unknown
+gets `409`, since the form on screen can look the same in another session. Every
+agent that can be answered names its session in tmux, Herdr and the mux drivers'
+panes, so none is exempt. Zellij panes resolve no agent, so answers there
+are refused (`409`, or `422` without the lookup params).
+OpenCode names its session while the server its plugin recorded is running.
 
 Cursor is answered one question per request: its form draws a single question at
 a time and Enter advances to the next, so `questions` must hold exactly the
@@ -1599,7 +1615,7 @@ whatever state the agent's composer is in.
 
 The session-lookup query params are optional here. With them (`ssh-connection`,
 `mosh-port`[+`mosh-host`], `et-client-id`, or `osewa-session`), the caller's terminal is
-resolved live exactly like `/v1/questions/answer`, and a terminal that no
+resolved live, and a terminal that no
 longer runs the expected agent or session returns `409` without injecting
 anything. Without them — a local loopback client has no SSH session — the pane
 is resolved from the hook-recorded state for that agent session (tmux and
@@ -1919,6 +1935,14 @@ brief). The appointment is held in `chief.json` in the state dir.
   task by hand as closed, `reason` kept as its summary, and drops its queued
   notes; it never touches the pane. Answers the ended ChiefTask; 404 for no
   such task, 409 when it already ended.
+- The pushed mux snapshot's `trees[].groups[]` list, beside `agents`, the
+  `terminals` that `shells` counts: `{tabId, paneId?, label?, tabLabel?, cwd?,
+  command?, depth?}`, opened by the same ids as an agent row. `command` is
+  absent at the prompt. tmux rows are agent-less windows and have no
+  `paneId`. `terminalsTruncated: true` means the size budget left some or all
+  out (`shells` still counts them); terminals are the first thing trimmed,
+  once the trees pass 28 KiB. `terminals` is `[]` when there are none; absent
+  means an older hook.
 - The pushed mux snapshot carries `chief` beside `trees` (only while a phone
   asks for trees): `{source, sessionId, tasks: [ChiefTask], timers:
   [ChiefTimer]}`, absent without a chief. `tasks` are the open ones (at most
@@ -1944,6 +1968,10 @@ brief). The appointment is held in `chief.json` in the state dir.
     multiplexer used is written to `[chief] mux`.
   - **Pane:** a new tab in the workspace already open on the chief folder,
     else a new workspace there.
+    When the new pane's shell starts that agent by itself (a line in
+    `~/.bashrc`, say), it is used as it is; when the shell starts another
+    agent, or is not at its prompt within 5 s, nothing is typed and the
+    answer is `failed`. `chief/launch` does the same.
   - **Errors** are `{error, code, muxes?, mux?, paneId?}`. Codes:
     `chief_exists`, `busy`, `unknown_agent`, `unknown_mux`, `choose_mux`,
     `mux_not_running`, `no_mux`, `folder`, `not_installed`, `trust`,
