@@ -1162,6 +1162,77 @@ results plus the refreshed status list so clients update in one round trip.
 }
 ```
 
+### `GET /v1/mic/driver`
+
+macOS only. Reports the Moshi Microphone, the virtual input device that mata
+plays a viewer's mic into (`WS /mata/sim/{id}/audio`).
+
+```jsonc
+{
+  "status": "installed",  // installed | outdated | not_installed | unsupported (not macOS)
+  "installed": true,
+  "version": "1",         // the installed driver's CFBundleVersion
+  "releaseVersion": "1"   // the version this hook's release ships; absent when offline
+}
+```
+
+`outdated` means this hook's release ships a different driver. The client
+asks the user "Update Moshi Microphone?" and, if they agree, calls `install`
+again. To answer, the hook downloads the release's driver zip (about 25 KB)
+once per daemon run.
+
+### `POST /v1/mic/driver/install`
+
+Downloads the driver and installs it. Call it only after the user agreed. The
+usual trigger is the mic button: the audio socket answers
+`0x01 {ready:false, reason:"no-driver"}`, the client asks "Install Moshi
+Microphone?", and the client calls this.
+
+1. **Download.** The hook fetches `MoshiMicrophone.driver.zip` from
+   `https://cdn.getmoshi.app/hook/v<its version>/`. A dev build uses the
+   version in `hook/latest/version.txt` instead. The zip's SHA-256 must match
+   the release's `checksums.txt`, the same check `moshi-hook update` makes.
+   This works the same whether moshi-hook came from Homebrew, install.sh, or
+   an update.
+2. **Install.** The Mac shows its own admin password dialog, which the user
+   answers through the screen view. As root, the hook doesn't trust any
+   file the user can write. It copies the zip into a private root-only
+   directory and checks the SHA-256 again on that copy. It unpacks it there
+   and makes it root-owned and unwritable by anyone else. It then refuses the
+   bundle unless it is `app.getmoshi.microphone` signed with a Developer ID
+   Application certificate of team FL442366Y7. Only then does it swap the
+   bundle into `/Library/Audio/Plug-Ins/HAL/` and restart `coreaudiod`, which
+   briefly interrupts the Mac's audio. If the swap fails, the old driver is
+   put back.
+
+No body. The request blocks until the dialog is answered, up to 5 minutes.
+If the client disconnects, the install still goes ahead. Afterwards the client
+reopens the audio socket, because mata rechecks for the device on every new
+socket.
+
+```jsonc
+{ "ok": true, "driver": { /* GET /v1/mic/driver */ } }
+// failure:
+{ "ok": false, "reason": "canceled", "error": "the password dialog was canceled on the Mac", "driver": { } }
+```
+
+| `reason` | HTTP | Meaning |
+|---|---|---|
+| `canceled` | 409 | The user pressed Cancel in the password dialog |
+| `busy` | 409 | Another install is already in progress |
+| `download-failed` | 502 | The download failed, or the zip didn't match `checksums.txt` |
+| `timeout` | 504 | Nobody answered the dialog within 5 minutes |
+| `unsupported` | 404 | Not macOS |
+| `failed` | 500 | The install failed (including a bad signature); `error` has the output |
+
+### `POST /v1/mic/driver/uninstall`
+
+Removes the driver and restarts `coreaudiod`, behind the same admin dialog.
+If the Mac was on Moshi Microphone, macOS picks another input by itself.
+No body. The answer has the same shape and reasons as `install`, without
+`download-failed`. From a terminal, `moshi-hook mic uninstall` does the same
+and asks for the password with `sudo`.
+
 ### `POST /v1/diff/start`
 
 Starts or reuses a diff viewer session for a directory. A Git
