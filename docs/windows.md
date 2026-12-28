@@ -164,6 +164,45 @@ Native Windows remains experimental, preview-only, and unsigned, so SmartScreen 
   app-local ConPTY runtime beside `herdr.exe` and breaks when only the executable is copied
   elsewhere. `MOSHI_HERDR_PATH` still overrides everything.
 
+### Herdr and administrator rights
+
+An SSH login to a Windows administrator account runs as administrator, and so does Herdr when you start
+it there. The hook starts when you sign in to the desktop, as a standard user, and Herdr refuses it. The
+session is still listed as running. You can attach over elevated SSH, but Moshi can't show agent status or
+the workspace switcher, send prompts, or answer approvals in the terminal.
+
+To avoid this, let the hook start Herdr when you sign in:
+
+```powershell
+moshi-hook set herdr-autostart on
+```
+
+It applies from the next sign-in. `herdr` over SSH then attaches to that session. The setting is off by
+default, and it has limits:
+
+- **After sign-in only.** If you start Herdr over SSH before anyone has signed in, it runs as
+  administrator and the hook leaves it alone. If the hook itself was already started over SSH, signing in
+  doesn't start Herdr either.
+- **Signing out ends it**, with its panes. Locking the screen doesn't.
+- **Panes are not administrator.** For administrator work, use a separate session over SSH:
+  `herdr --session admin`. Moshi lists it but can't control it.
+- **Agents may resume at sign-in.** Herdr restores the saved session, and by default resumes its agents,
+  before you have opened it.
+- **Default session only.** Named sessions get the rights of whoever starts them.
+- **Once per sign-in.** If you stop Herdr, the hook doesn't bring it back until you sign in again.
+
+`moshi-hook doctor` reports when the default session refuses the hook, also when you run it over SSH. It
+doesn't check named sessions. To fix the default session, turn the setting on, save your work and run `herdr session stop default` over SSH (**this
+closes its panes**), then sign out and in again, or run `herdr` in a normal terminal on the desktop.
+
+Doctor also warns when the hook itself runs as administrator, which can happen if you run
+`moshi-hook service install` or `moshi-hook service restart` over elevated SSH. Everything Moshi opens then has administrator rights, and other
+programs and accounts on the PC can reach them through the hook's local gateway. To get back to normal,
+open Task Manager as administrator, check the user and command line, end your elevated
+`moshi-hook.exe serve` process, then run
+`moshi-hook service install` in a normal PowerShell window on the desktop. With User Account
+Control off, an administrator account may have no unelevated desktop. Use a standard account in that case.
+
 What remains unresolved before native Windows can drop the experimental label:
 
 - **No graceful process stop.** Windows has no equivalent of `SIGTERM` for an arbitrary discovered

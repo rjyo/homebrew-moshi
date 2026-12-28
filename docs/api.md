@@ -1635,7 +1635,7 @@ running.
 
 The daemon's `moshi-hook set` settings (capability `settings`), for the app's
 hooks sheet. `GET` returns every on/off option this OS supports, except
-CLI-only ones (`allow-other-users`), plus the auto-update mode. `scan-ports`
+CLI-only ones (`allow-other-users`, `herdr-autostart`), plus the auto-update mode. `scan-ports`
 appears as a switch: on is anything but `none`; `off` writes `none`, and `on`
 writes `all` only when it was `none` (a CLI port list stays as set):
 
@@ -2225,7 +2225,9 @@ when the writers couldn't be listed or signalled.
 
 Enumerates the loopback muxes a session-less client can pin: every herdr
 session the CLI knows (running or not — a stopped session is still
-selectable, the PTY attach `herdr --session <name>` starts it) plus tmux
+selectable, the PTY attach `herdr --session <name>` starts it; on Windows one
+that runs as administrator and refuses the daemon counts as running, though
+its other routes answer `422`) plus tmux
 when installed: the default server as `tmux`, and each other tmux server that
 has sessions as `tmux:<server>`. `<server>` is the socket name for servers in
 tmux's socket directory (what `tmux -L <name>` creates) or the socket path for
