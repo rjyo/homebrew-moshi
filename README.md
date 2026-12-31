@@ -4,6 +4,8 @@ Homebrew tap for [Moshi](https://getmoshi.app).
 
 This installs the `moshi` CLI and the `moshi-hook` service package for macOS and Linuxbrew.
 
+[Moshi Desktop](https://getmoshi.app/desktop) is available for macOS.
+
 ## Install
 
 ```bash
@@ -13,6 +15,10 @@ brew services start moshi-hook
 ```
 
 Release tarballs are served from `cdn.getmoshi.app` — no GitHub token needed for the binary download.
+
+```bash
+brew install --cask moshi-desktop
+```
 
 ## Setup
 
@@ -28,7 +34,7 @@ moshi install
 To run it in the foreground instead (useful while debugging):
 
 ```bash
-brew services stop moshi-hook
+brew services stop rjyo/moshi/moshi-hook
 moshi serve -v
 ```
 
@@ -46,19 +52,19 @@ moshi version
 
 ```bash
 brew update
-brew upgrade moshi-hook
-brew services restart moshi-hook
+brew upgrade rjyo/moshi/moshi-hook
+brew services restart rjyo/moshi/moshi-hook
 ```
 
-Homebrew owns the installed binary, so use `brew upgrade moshi-hook` instead of `moshi update`.
+Homebrew owns the installed binary, so use `brew upgrade rjyo/moshi/moshi-hook` instead of `moshi update`.
 
 ## Uninstall
 
 ```bash
-brew services stop moshi-hook
+brew services stop rjyo/moshi/moshi-hook
 moshi uninstall
 moshi unpair
-brew uninstall moshi-hook
+brew uninstall rjyo/moshi/moshi-hook
 brew untap rjyo/moshi
 ```
 
