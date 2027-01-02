@@ -69,7 +69,9 @@ class MoshiHook < Formula
   end
 
   service do
-    run [opt_bin/"moshi-hook", "serve"]
+    # Through the symlink in bin, macOS cannot match the binary to its app bundle.
+    run macos: [opt_prefix/"MoshiHook.app/Contents/MacOS/moshi-hook", "serve"],
+        linux: [opt_bin/"moshi-hook", "serve"]
     keep_alive true
     process_type :interactive
     log_path var/"log/moshi-hook.log"
